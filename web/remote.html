@@ -1,0 +1,29 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P.LBIT Remote — Visualizador</title>
+<style>
+body{font:16px system-ui;background:#10131a;color:#f4f6fb;margin:0;padding:24px;max-width:760px;margin:auto}main{background:#1b2230;padding:20px;border-radius:18px}input,button{font:inherit;padding:12px;border-radius:10px;border:0;margin:5px 0}button{background:#6d8cff;color:white;font-weight:700}video{width:100%;background:#000;border-radius:12px;margin-top:12px;min-height:180px}.status{padding:10px;background:#27334a;border-radius:10px;margin:12px 0}
+</style></head><body><main><h1>P.LBIT Remote</h1><h2>Visualizador remoto</h2><p>Digite o código informado pelo aparelho transmissor.</p>
+<label>Código de pareamento</label><br><input id="room" maxlength="8" placeholder="Ex.: P7K2"><br><button id="connect">Conectar</button><div class="status" id="status">Desconectado</div><video id="video" autoplay playsinline controls></video></main>
+<script>
+const $=id=>document.getElementById(id);let ws,pc,room;
+const status=t=>$('status').textContent=t;
+const wsUrl=()=>location.protocol==='https:'?'wss://'+location.host:'ws://'+location.host;
+function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify({...o,room}));}
+$('connect').onclick=()=>{
+ room=$('room').value.trim().toUpperCase();
+ if(!/^[A-Z0-9]{4,8}$/.test(room)){status('Código inválido.');return;}
+ ws=new WebSocket(wsUrl());
+ ws.onopen=()=>{send({type:'join',role:'viewer'});status('Conectado. Aguardando o transmissor.');};
+ ws.onmessage=async e=>{const m=JSON.parse(e.data);
+  if(m.type==='offer'){
+   pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+   pc.ontrack=ev=>$('video').srcObject=ev.streams[0];
+   pc.onicecandidate=ev=>{if(ev.candidate)send({type:'candidate',candidate:ev.candidate});};
+   await pc.setRemoteDescription(m.offer);const answer=await pc.createAnswer();await pc.setLocalDescription(answer);send({type:'answer',answer});status('Recebendo vídeo ao vivo.');
+  }
+  if(m.type==='candidate'&&pc&&m.candidate)try{await pc.addIceCandidate(m.candidate)}catch{}
+  if(m.type==='peer-left')status('Transmissor desconectado.');
+  if(m.type==='error')status(m.message);
+ };
+ ws.onclose=()=>status('Conexão encerrada.');
+};
+</script></body></html>
