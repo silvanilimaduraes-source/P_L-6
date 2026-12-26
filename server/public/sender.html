@@ -1,48 +1,193 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P.LBIT Remote — Transmissor</title>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P.LBIT Remote</title>
 <style>
-body{font:16px system-ui;background:#10131a;color:#f4f6fb;margin:0;padding:24px;max-width:680px;margin:auto}main{background:#1b2230;padding:20px;border-radius:18px}input,button{font:inherit;padding:12px;border-radius:10px;border:0;margin:5px 0}button{background:#6d8cff;color:#fff;font-weight:700}button:disabled{opacity:.5}video{width:100%;background:#000;border-radius:12px;margin-top:12px}small{color:#b8c1d6}.status{padding:10px;background:#27334a;border-radius:10px;margin:12px 0}
-</style></head><body><main><h1>P.LBIT Remote</h1><h2>Transmissor</h2><p>Esta tela usa a câmera somente após sua autorização e quando você tocar em iniciar.</p>
-<label>Código de pareamento</label><br><input id="room" maxlength="8" placeholder="Ex.: P7K2" autocomplete="off"><br>
-<button id="connect">Conectar</button> <button id="start" disabled>Iniciar transmissão</button> <button id="stop" disabled>Parar</button>
-<div class="status" id="status" role="status">Desconectado</div><video id="preview" autoplay playsinline muted></video>
-<p><small>Mantenha esta tela aberta durante a transmissão. O indicador do Android também mostra quando a câmera está em uso.</small></p></main>
+*{box-sizing:border-box}
+body{margin:0;background:#10131a;color:#f4f6fb;font:16px system-ui;padding:20px}
+main{max-width:600px;margin:auto;background:#1b2230;padding:20px;border-radius:18px}
+input,button{font:inherit;padding:12px;border:0;border-radius:10px;margin:5px 0}
+input{width:100%}
+button{background:#6d8cff;color:white;font-weight:bold}
+button:disabled{opacity:.4}
+.status{background:#27334a;padding:14px;border-radius:10px;margin:15px 0}
+video{width:100%;background:#000;border-radius:12px}
+small{color:#b8c1d6}
+</style>
+</head>
+<body>
+<main>
+<h1>P.LBIT Remote</h1>
+<h2>Dispositivo transmissor</h2>
+
+<label>Nome deste celular</label>
+<input id="name" maxlength="40" placeholder="Meu celular">
+
+<div class="status" id="status">Conectando ao servidor...</div>
+
+<button id="start" disabled>Autorizar e iniciar transmissão</button>
+<button id="stop" disabled>Parar transmissão</button>
+
+<p><video id="preview" autoplay playsinline muted></video></p>
+
+<p><small>
+A câmera só será ativada quando você tocar em iniciar.
+Mantenha esta tela aberta durante o compartilhamento.
+O Android também exibirá o indicador de câmera em uso.
+</small></p>
+</main>
+
 <script>
-const $=id=>document.getElementById(id); let ws, pc, stream, room;
-const status=t=>$('status').textContent=t;
-const wsUrl=()=>location.protocol==='https:'?'wss://'+location.host:'ws://'+location.host;
-function send(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify({...o,room}));}
-$('connect').onclick=()=>{
- room=$('room').value.trim().toUpperCase();
- if(!/^[A-Z0-9]{4,8}$/.test(room)){status('Digite um código com 4 a 8 letras/números.');return;}
- ws=new WebSocket(wsUrl());
- ws.onopen=()=>{send({type:'join',role:'sender'});$('start').disabled=false;status('Conectado. Aguardando autorização para iniciar.');};
- ws.onmessage=async e=>{const m=JSON.parse(e.data);
-  if(m.type==='answer'&&pc)await pc.setRemoteDescription(m.answer);
-  if(m.type==='candidate'&&pc&&m.candidate)try{await pc.addIceCandidate(m.candidate)}catch{}
-  if(m.type==='peer-joined'&&m.role==='viewer'&&stream)await offer();
-  if(m.type==='peer-left')status('Visualizador desconectado.');
-  if(m.type==='error')status(m.message);
- };
- ws.onclose=()=>status('Conexão encerrada.');
-};
-async function offer(){
- if(!stream)return;
- pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
- stream.getTracks().forEach(t=>pc.addTrack(t,stream));
- pc.onicecandidate=e=>{if(e.candidate)send({type:'candidate',candidate:e.candidate});};
- const desc=await pc.createOffer();await pc.setLocalDescription(desc);send({type:'offer',offer:desc});
+const $ = id => document.getElementById(id);
+
+let ws = null;
+let stream = null;
+let deviceId = null;
+let connections = new Map();
+
+function status(message) {
+  $('status').textContent = message;
 }
-$('start').onclick=async()=>{
- try{
-  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
-  $('preview').srcObject=stream;$('stop').disabled=false;$('start').disabled=true;
-  status('Câmera ativa. Transmissão autorizada neste aparelho.');
-  await offer();
- }catch(e){status('Não foi possível acessar a câmera: '+e.message);}
+
+function send(message) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(message));
+  }
+}
+
+function connect() {
+  const protocol = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(protocol + location.host);
+
+  ws.onopen = () => {
+    send({
+      type: 'register-device',
+      name: $('name').value.trim() || 'Celular Android'
+    });
+  };
+
+  ws.onmessage = async event => {
+    const msg = JSON.parse(event.data);
+
+    if (msg.type === 'registered') {
+      deviceId = msg.id;
+      $('start').disabled = false;
+      status('Celular registrado. Aguardando autorização para transmitir.');
+    }
+
+    if (msg.type === 'viewer-request' && stream) {
+      await createConnection(msg.viewerId);
+    }
+
+    if (msg.type === 'answer') {
+      const pc = connections.get(msg.viewerId);
+      if (pc) await pc.setRemoteDescription(msg.answer);
+    }
+
+    if (msg.type === 'candidate') {
+      const pc = connections.get(msg.viewerId);
+      if (pc && msg.candidate) {
+        try {
+          await pc.addIceCandidate(msg.candidate);
+        } catch (error) {}
+      }
+    }
+
+    if (msg.type === 'stop-view') {
+      const pc = connections.get(msg.viewerId);
+      if (pc) {
+        pc.close();
+        connections.delete(msg.viewerId);
+      }
+    }
+  };
+
+  ws.onclose = () => {
+    stopSharing();
+    $('start').disabled = true;
+    status('Conexão perdida. Reconectando...');
+    setTimeout(connect, 3000);
+  };
+}
+
+async function createConnection(viewerId) {
+  if (!stream || !viewerId) return;
+
+  const old = connections.get(viewerId);
+  if (old) old.close();
+
+  const pc = new RTCPeerConnection({
+    iceServers: [{urls:'stun:stun.l.google.com:19302'}]
+  });
+
+  connections.set(viewerId, pc);
+
+  stream.getTracks().forEach(track => {
+    pc.addTrack(track, stream);
+  });
+
+  pc.onicecandidate = event => {
+    if (event.candidate) {
+      send({
+        type: 'candidate',
+        viewerId,
+        candidate: event.candidate
+      });
+    }
+  };
+
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+
+  send({
+    type: 'offer',
+    viewerId,
+    offer
+  });
+
+  status('Compartilhamento ativo. Um visualizador foi conectado.');
+}
+
+async function stopSharing() {
+  for (const pc of connections.values()) pc.close();
+  connections.clear();
+
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+    stream = null;
+  }
+
+  $('preview').srcObject = null;
+  $('stop').disabled = true;
+  $('start').disabled = !deviceId;
+
+  send({type:'sharing-status',active:false});
+}
+
+$('start').onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {facingMode:'environment'},
+      audio: false
+    });
+
+    $('preview').srcObject = stream;
+    $('start').disabled = true;
+    $('stop').disabled = false;
+
+    send({type:'sharing-status',active:true});
+    status('Câmera ativa. Compartilhamento autorizado neste celular.');
+  } catch (error) {
+    status('Não foi possível abrir a câmera: ' + error.message);
+    stopSharing();
+  }
 };
-$('stop').onclick=()=>{
- if(pc){pc.close();pc=null;} if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}
- $('preview').srcObject=null;$('stop').disabled=true;$('start').disabled=false;status('Transmissão parada.');
-};
-window.addEventListener('beforeunload',()=>{if(stream)stream.getTracks().forEach(t=>t.stop());if(ws)ws.close();});
-</script></body></html>
+
+$('stop').onclick = stopSharing;
+
+connect();
+</script>
+</body>
+</html>
