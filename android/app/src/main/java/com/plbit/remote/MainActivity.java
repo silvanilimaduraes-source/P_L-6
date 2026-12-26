@@ -13,7 +13,7 @@ import android.webkit.WebViewClient;
 public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 41;
     private static final String HOST =
-        "ears-consolidated-vacations-novelty.trycloudflare.com";
+        "monitored-obj-cave-filme.trycloudflare.com";
 
     private WebView webView;
     private PermissionRequest pendingRequest;
