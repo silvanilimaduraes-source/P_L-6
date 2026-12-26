@@ -8,11 +8,8 @@
 *{box-sizing:border-box}
 body{margin:0;background:#10131a;color:#f4f6fb;font:16px system-ui;padding:20px}
 main{max-width:600px;margin:auto;background:#1b2230;padding:20px;border-radius:18px}
-input,button{font:inherit;padding:12px;border:0;border-radius:10px;margin:5px 0}
-input{width:100%}
-button{background:#6d8cff;color:white;font-weight:bold}
-button:disabled{opacity:.4}
 .status{background:#27334a;padding:14px;border-radius:10px;margin:15px 0}
+button{font:inherit;padding:12px;border:0;border-radius:10px;background:#d9534f;color:white;font-weight:bold}
 video{width:100%;background:#000;border-radius:12px}
 small{color:#b8c1d6}
 </style>
@@ -20,22 +17,14 @@ small{color:#b8c1d6}
 <body>
 <main>
 <h1>P.LBIT Remote</h1>
-<h2>Dispositivo transmissor</h2>
-
-<label>Nome deste celular</label>
-<input id="name" maxlength="40" placeholder="Meu celular">
-
+<p>Este celular pode transmitir a câmera para o site P.LBIT Remote.</p>
 <div class="status" id="status">Conectando ao servidor...</div>
-
-<button id="start" disabled>Autorizar e iniciar transmissão</button>
 <button id="stop" disabled>Parar transmissão</button>
-
 <p><video id="preview" autoplay playsinline muted></video></p>
-
 <p><small>
-A câmera só será ativada quando você tocar em iniciar.
-Mantenha esta tela aberta durante o compartilhamento.
-O Android também exibirá o indicador de câmera em uso.
+A transmissão começa após a autorização da câmera.
+Mantenha o aplicativo aberto. O Android mostrará o indicador
+de câmera em uso enquanto ela estiver ativa.
 </small></p>
 </main>
 
@@ -46,6 +35,8 @@ let ws = null;
 let stream = null;
 let deviceId = null;
 let connections = new Map();
+let userStopped = false;
+let starting = false;
 
 function status(message) {
   $('status').textContent = message;
@@ -64,7 +55,7 @@ function connect() {
   ws.onopen = () => {
     send({
       type: 'register-device',
-      name: $('name').value.trim() || 'Celular Android'
+      name: 'Celular Android'
     });
   };
 
@@ -73,8 +64,7 @@ function connect() {
 
     if (msg.type === 'registered') {
       deviceId = msg.id;
-      $('start').disabled = false;
-      status('Celular registrado. Aguardando autorização para transmitir.');
+      if (!userStopped) startSharing();
     }
 
     if (msg.type === 'viewer-request' && stream) {
@@ -106,8 +96,8 @@ function connect() {
 
   ws.onclose = () => {
     stopSharing();
-    $('start').disabled = true;
-    status('Conexão perdida. Reconectando...');
+    deviceId = null;
+    status('Conexão perdida. Tentando reconectar...');
     setTimeout(connect, 3000);
   };
 }
@@ -147,10 +137,41 @@ async function createConnection(viewerId) {
     offer
   });
 
-  status('Compartilhamento ativo. Um visualizador foi conectado.');
+  status('Transmissão ativa. Visualizador conectado.');
 }
 
-async function stopSharing() {
+async function startSharing() {
+  if (starting || stream || userStopped || !deviceId) return;
+
+  starting = true;
+  status('Aguardando autorização da câmera...');
+
+  try {
+    const newStream = await navigator.mediaDevices.getUserMedia({
+      video: {facingMode:'environment'},
+      audio: false
+    });
+
+    if (userStopped) {
+      newStream.getTracks().forEach(track => track.stop());
+      return;
+    }
+
+    stream = newStream;
+    $('preview').srcObject = stream;
+    $('stop').disabled = false;
+
+    send({type:'sharing-status',active:true});
+    status('Câmera ativa. Transmissão autorizada.');
+  } catch (error) {
+    status('Não foi possível abrir a câmera: ' + error.message);
+    send({type:'sharing-status',active:false});
+  } finally {
+    starting = false;
+  }
+}
+
+function stopSharing() {
   for (const pc of connections.values()) pc.close();
   connections.clear();
 
@@ -161,31 +182,14 @@ async function stopSharing() {
 
   $('preview').srcObject = null;
   $('stop').disabled = true;
-  $('start').disabled = !deviceId;
-
   send({type:'sharing-status',active:false});
 }
 
-$('start').onclick = async () => {
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      video: {facingMode:'environment'},
-      audio: false
-    });
-
-    $('preview').srcObject = stream;
-    $('start').disabled = true;
-    $('stop').disabled = false;
-
-    send({type:'sharing-status',active:true});
-    status('Câmera ativa. Compartilhamento autorizado neste celular.');
-  } catch (error) {
-    status('Não foi possível abrir a câmera: ' + error.message);
-    stopSharing();
-  }
+$('stop').onclick = () => {
+  userStopped = true;
+  stopSharing();
+  status('Transmissão interrompida neste celular.');
 };
-
-$('stop').onclick = stopSharing;
 
 connect();
 </script>
