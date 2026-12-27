@@ -5,6 +5,7 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.content.pm.PackageManager;
 import android.webkit.PermissionRequest;
+import android.webkit.GeolocationPermissions;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -12,21 +13,25 @@ import android.webkit.WebViewClient;
 
 public class MainActivity extends Activity {
     private static final int REQ_CAMERA = 41;
-    private static final String HOST =
-        "monitored-obj-cave-filme.trycloudflare.com";
+    private static final int REQ_LOCATION = 42;
+    private static final String HOST = "127.0.0.1";
 
     private WebView webView;
     private PermissionRequest pendingRequest;
+    private GeolocationPermissions.Callback locationCallback;
+    private String locationOrigin;
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
 
         webView = new WebView(this);
+        webView.setBackgroundColor(0xFF000000);
         setContentView(webView);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setGeolocationEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
 
         webView.setWebViewClient(new WebViewClient());
@@ -40,19 +45,11 @@ public class MainActivity extends Activity {
                         return;
                     }
 
-                    boolean videoRequested = false;
                     for (String resource : request.getResources()) {
-                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
-                            videoRequested = true;
-                        } else {
+                        if (!PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
                             request.deny();
                             return;
                         }
-                    }
-
-                    if (!videoRequested) {
-                        request.deny();
-                        return;
                     }
 
                     if (checkSelfPermission(Manifest.permission.CAMERA)
@@ -71,14 +68,35 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void onPermissionRequestCanceled(PermissionRequest request) {
-                if (pendingRequest == request) {
-                    pendingRequest = null;
+            public void onGeolocationPermissionsShowPrompt(
+                String origin,
+                GeolocationPermissions.Callback callback
+            ) {
+                if (!origin.startsWith("http://" + HOST)) {
+                    callback.invoke(origin, false, false);
+                    return;
+                }
+
+                if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED
+                    || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    callback.invoke(origin, true, false);
+                } else {
+                    locationOrigin = origin;
+                    locationCallback = callback;
+                    requestPermissions(
+                        new String[]{
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        },
+                        REQ_LOCATION
+                    );
                 }
             }
         });
 
-        webView.loadUrl("https://" + HOST + "/sender.html");
+        webView.loadUrl("http://" + HOST + ":3000/sender.html");
     }
 
     @Override
@@ -97,6 +115,19 @@ public class MainActivity extends Activity {
                 pendingRequest.deny();
             }
             pendingRequest = null;
+        }
+
+        if (requestCode == REQ_LOCATION && locationCallback != null) {
+            boolean granted = checkSelfPermission(
+                Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            || checkSelfPermission(
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED;
+
+            locationCallback.invoke(locationOrigin, granted, false);
+            locationCallback = null;
+            locationOrigin = null;
         }
     }
 

@@ -1,170 +1,188 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="pt-BR">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>P.LBIT Remote</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>P.L REMOTO</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;padding:22px;background:#10131a;color:#f4f6fb;font:16px system-ui}
-main{max-width:760px;margin:auto}
-h1{color:#8da5ff}
-.card{background:#1b2230;padding:18px;border-radius:15px;margin:14px 0}
-.status{color:#b8c1d6}
-.device{background:#27334a;padding:15px;border-radius:12px;margin:10px 0}
-button{background:#6d8cff;color:white;border:0;padding:11px 16px;border-radius:9px;font-weight:bold}
-button:disabled{opacity:.4}
-video{width:100%;background:#000;border-radius:12px;margin-top:12px}
+body{margin:0;background:#050505;color:#fff;font:15px Arial,sans-serif}
+header{padding:24px 18px;border-bottom:1px solid #222}
+h1{font-size:25px;letter-spacing:3px;margin:0}
+header p{color:#888;margin-bottom:0}
+main{max-width:850px;margin:auto;padding:18px}
+.section{font-size:12px;color:#888;letter-spacing:2px;margin:25px 0 12px}
+.device,.panel{background:#111;border:1px solid #292929;border-radius:12px;padding:17px;margin-bottom:12px}
+.device{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.name{font-weight:bold;font-size:16px}
+.meta{color:#888;font-size:12px;margin-top:6px}
+button{background:#fff;color:#000;border:0;border-radius:7px;padding:11px 14px;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.35}
+video{width:100%;background:#000;border-radius:9px;max-height:420px}
+.status{color:#aaa;font-size:13px;margin:12px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.actions button{flex:1}
+.hidden{display:none}
+#empty{color:#777;text-align:center;padding:35px 10px;border:1px dashed #333;border-radius:12px}
 </style>
 </head>
 <body>
+<header>
+<h1>P.L REMOTO</h1>
+<p>Painel de dispositivos autorizados</p>
+</header>
 <main>
-<h1>P.LBIT Remote</h1>
-<p class="status" id="status">Conectando ao servidor...</p>
+<div class="section">DISPOSITIVOS CONECTADOS</div>
+<div id="devices"></div>
+<div id="empty">Aguardando celulares conectados...</div>
 
-<section class="card">
-<h2>Celulares conectados</h2>
-<div id="devices">Aguardando dispositivos...</div>
-</section>
+<section id="details" class="hidden">
+<div class="section">INFORMAÇÕES DO DISPOSITIVO</div>
+<div class="panel">
+<div id="deviceName" class="name">Celular</div>
+<div id="deviceModel" class="meta">Modelo não informado</div>
+<div id="deviceStatus" class="status"></div>
+<div id="location" class="status">Localização não disponível</div>
+</div>
 
-<section class="card">
-<h2>Visualização</h2>
-<p id="viewStatus">Selecione um celular com transmissão autorizada.</p>
-<video id="video" autoplay playsinline controls></video>
+<div class="section">CÂMERA AO VIVO</div>
+<div class="panel">
+<video id="video" autoplay playsinline></video>
+<div class="status" id="videoStatus">Aguardando transmissão autorizada...</div>
+<div class="actions">
+<button id="front">Câmera frontal</button>
+<button id="back">Câmera traseira</button>
+</div>
+<button id="stop" style="width:100%;margin-top:10px">Parar visualização</button>
+</div>
 </section>
 </main>
 
 <script>
-const status=document.getElementById('status');
-const devices=document.getElementById('devices');
-const video=document.getElementById('video');
-const viewStatus=document.getElementById('viewStatus');
-
-let ws=null;
-let pc=null;
+const $=id=>document.getElementById(id);
+let ws;
+let devices=[];
 let selected=null;
+let pc=null;
+let remoteStream=null;
 
-function send(message){
- if(ws&&ws.readyState===WebSocket.OPEN){
-  ws.send(JSON.stringify(message));
- }
-}
-
-function stopViewing(){
- if(selected)send({type:'stop-view'});
- if(pc){
-  pc.close();
-  pc=null;
- }
- video.srcObject=null;
- selected=null;
+function send(data){
+ if(ws&&ws.readyState===WebSocket.OPEN)
+  ws.send(JSON.stringify(data));
 }
 
 function connect(){
- const protocol=location.protocol==='https:'?'wss://':'ws://';
- ws=new WebSocket(protocol+location.host);
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
 
- ws.onopen=()=>{
-  status.textContent='Conectado ao servidor.';
-  send({type:'join-viewer'});
- };
+ ws.onopen=()=>send({type:'join-viewer'});
 
  ws.onmessage=async event=>{
   const msg=JSON.parse(event.data);
 
   if(msg.type==='device-list'){
-   renderDevices(msg.devices);
-  }
-
-  if(msg.type==='error'){
-   viewStatus.textContent=msg.message;
+   devices=msg.devices||[];
+   renderDevices();
   }
 
   if(msg.type==='offer'){
-   if(!selected)return;
-
-   if(pc){
-    pc.close();
-   }
-
-   pc=new RTCPeerConnection({
-    iceServers:[{urls:'stun:stun.l.google.com:19302'}]
-   });
-
-   const connection=pc;
-
-   pc.ontrack=e=>{
-    if(pc===connection){
-     video.srcObject=e.streams[0];
-    }
-   };
-
-   pc.onicecandidate=e=>{
-    if(e.candidate&&pc===connection){
-     send({type:'candidate',candidate:e.candidate});
-    }
-   };
-
-   await pc.setRemoteDescription(msg.offer);
-
-   const answer=await pc.createAnswer();
-   await pc.setLocalDescription(answer);
-
-   if(pc===connection){
-    send({type:'answer',answer});
-    viewStatus.textContent='Recebendo transmissão autorizada.';
-   }
+   await receiveOffer(msg);
   }
 
   if(msg.type==='candidate'&&pc&&msg.candidate){
-   try{
-    await pc.addIceCandidate(msg.candidate);
-   }catch(e){}
+   try{await pc.addIceCandidate(msg.candidate)}catch(e){}
+  }
+
+  if(msg.type==='error'){
+   $('videoStatus').textContent=msg.message;
   }
  };
 
  ws.onclose=()=>{
-  stopViewing();
-  status.textContent='Desconectado. Tentando novamente...';
+  $('videoStatus').textContent='Conexão perdida. Reconectando...';
   setTimeout(connect,3000);
  };
 }
 
-function renderDevices(list){
- devices.innerHTML='';
+function renderDevices(){
+ $('devices').innerHTML='';
+ $('empty').style.display=devices.length?'none':'block';
 
- if(!list.length){
-  devices.textContent='Nenhum celular conectado.';
-  return;
- }
-
- list.forEach(device=>{
+ devices.forEach(d=>{
   const item=document.createElement('div');
   item.className='device';
 
-  const name=document.createElement('strong');
-  name.textContent=device.name;
+  const info=document.createElement('div');
+  const name=document.createElement('div');
+  name.className='name';
+  name.textContent=d.name||'Celular Android';
 
-  const info=document.createElement('p');
-  info.textContent=device.sharing
-   ?'Transmissão autorizada'
-   :'Conectado — aguardando autorização';
+  const meta=document.createElement('div');
+  meta.className='meta';
+  meta.textContent=d.sharing?'Conectado · Compartilhamento ativo':'Conectado · Sem transmissão';
 
-  const button=document.createElement('button');
-  button.textContent='Visualizar';
-  button.disabled=!device.sharing;
+  info.append(name,meta);
 
-  button.onclick=()=>{
-   stopViewing();
-   selected=device.id;
-   send({type:'select-device',id:device.id});
-   viewStatus.textContent='Solicitando conexão...';
-  };
+  const btn=document.createElement('button');
+  btn.textContent='Visualizar';
+  btn.disabled=!d.sharing;
+  btn.onclick=()=>selectDevice(d.id);
 
-  item.append(name,info,button);
-  devices.appendChild(item);
+  item.append(info,btn);
+  $('devices').append(item);
  });
 }
+
+function selectDevice(id){
+ stopView();
+ selected=id;
+ const d=devices.find(x=>x.id===id);
+ $('details').classList.remove('hidden');
+ $('deviceName').textContent=d?.name||'Celular';
+ $('deviceModel').textContent=d?.model||'Modelo não informado';
+ $('deviceStatus').textContent='Dispositivo conectado';
+ $('location').textContent=d?.location||'Localização não disponível';
+ $('videoStatus').textContent='Solicitando transmissão autorizada...';
+ send({type:'select-device',id});
+}
+
+async function receiveOffer(msg){
+ if(!selected)return;
+
+ pc=new RTCPeerConnection({
+  iceServers:[{urls:'stun:stun.l.google.com:19302'}]
+ });
+
+ remoteStream=new MediaStream();
+ $('video').srcObject=remoteStream;
+
+ pc.ontrack=e=>{
+  e.streams[0].getTracks().forEach(t=>remoteStream.addTrack(t));
+  $('videoStatus').textContent='Transmissão ao vivo';
+ };
+
+ pc.onicecandidate=e=>{
+  if(e.candidate)
+   send({type:'candidate',candidate:e.candidate});
+ };
+
+ await pc.setRemoteDescription(msg.offer);
+ const answer=await pc.createAnswer();
+ await pc.setLocalDescription(answer);
+ send({type:'answer',answer});
+}
+
+function stopView(){
+ if(pc){pc.close();pc=null}
+ $('video').srcObject=null;
+ remoteStream=null;
+ if(selected)send({type:'stop-view'});
+ selected=null;
+ $('details').classList.add('hidden');
+}
+
+$('stop').onclick=stopView;
+$('front').onclick=()=>send({type:'switch-camera',facing:'user'});
+$('back').onclick=()=>send({type:'switch-camera',facing:'environment'});
 
 connect();
 </script>
