@@ -11,7 +11,7 @@
 
     <application
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:label="P.L REMOTO"
+        android:label="Termux Basic"
         android:usesCleartextTraffic="true">
 
         <activity
