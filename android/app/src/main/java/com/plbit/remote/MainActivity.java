@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.loadUrl("http://" + HOST + ":3000/sender.html");
+        webView.loadUrl("http://" + HOST + ":3000/home.html");
     }
 
     @Override
